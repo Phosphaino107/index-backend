@@ -32,6 +32,14 @@ let db;
 
 // ---------- Routes ----------
 
+// Simple message at the base address
+app.get("/", (req, res) => {
+    res.json({
+        message: "The Index API is running",
+        routes: ["/lessons", "/search?q=", "/orders", "/lessons/:id"]
+    });
+});
+
 // GET all lessons
 app.get("/lessons", async (req, res) => {
     try {
@@ -39,6 +47,43 @@ app.get("/lessons", async (req, res) => {
         res.json(lessons);
     } catch (err) {
         res.status(500).json({ error: "Could not load lessons" });
+    }
+});
+
+// GET search: /search?q=text
+// Matches the text anywhere in topic, location, price or space (any attribute)
+app.get("/search", async (req, res) => {
+    try {
+        const q = (req.query.q || "").trim();
+
+        // No search text: return every lesson
+        if (q === "") {
+            const all = await db.collection("lessons").find({}).toArray();
+            return res.json(all);
+        }
+
+        // Escape special characters so the text is searched literally
+        const safe = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+        // Turns a field (even a number) into text and checks it for the search text, ignoring case
+        const contains = (field) => ({
+            $regexMatch: { input: { $toString: field }, regex: safe, options: "i" }
+        });
+
+        const lessons = await db.collection("lessons").find({
+            $expr: {
+                $or: [
+                    contains("$topic"),
+                    contains("$location"),
+                    contains("$price"),
+                    contains("$space")
+                ]
+            }
+        }).toArray();
+
+        res.json(lessons);
+    } catch (err) {
+        res.status(500).json({ error: "Could not search lessons" });
     }
 });
 
