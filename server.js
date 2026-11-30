@@ -36,7 +36,15 @@ let db;
 app.get("/", (req, res) => {
     res.json({
         message: "The Index API is running",
-        routes: ["/lessons", "/search?q=", "/orders", "/lessons/:id"]
+        routes: [
+            "/lessons",
+            "/search?q=",
+            "/orders",
+            "/lessons/:id",
+            "/enrolment/:lessonid",
+            "/teachers",
+            "/teachers/:id/lessons"
+        ]
     });
 });
 
@@ -84,6 +92,66 @@ app.get("/search", async (req, res) => {
         res.json(lessons);
     } catch (err) {
         res.status(500).json({ error: "Could not search lessons" });
+    }
+});
+
+// GET enrolment: how many spaces have already been bought for one lesson
+// Adds up "spaces" from every order item that has this lesson's id
+app.get("/enrolment/:lessonid", async (req, res) => {
+    try {
+        if (!ObjectId.isValid(req.params.lessonid)) {
+            return res.status(400).json({ error: "Invalid lesson id" });
+        }
+        const lessonObjectId = new ObjectId(req.params.lessonid);
+        const lessonId = lessonObjectId.toString();   // orders store the id as text
+
+        const lesson = await db.collection("lessons").findOne({ _id: lessonObjectId });
+        if (!lesson) {
+            return res.status(404).json({ error: "Lesson not found" });
+        }
+
+        const totals = await db.collection("orders").aggregate([
+            { $unwind: "$items" },                          // one document per order item
+            { $match: { "items.lessonId": lessonId } },     // keep items for this lesson
+            { $group: { _id: null, enrolment: { $sum: "$items.spaces" } } }
+        ]).toArray();
+
+        const enrolment = totals.length > 0 ? totals[0].enrolment : 0;
+        res.json({ lessonId: lessonId, topic: lesson.topic, enrolment: enrolment });
+    } catch (err) {
+        res.status(500).json({ error: "Could not work out the enrolment" });
+    }
+});
+
+// GET all teachers
+app.get("/teachers", async (req, res) => {
+    try {
+        const teachers = await db.collection("teachers")
+            .find({})
+            .sort({ lastName: 1, firstName: 1 })
+            .toArray();
+        res.json(teachers);
+    } catch (err) {
+        res.status(500).json({ error: "Could not load teachers" });
+    }
+});
+
+// GET every lesson taught by one teacher
+app.get("/teachers/:id/lessons", async (req, res) => {
+    try {
+        if (!ObjectId.isValid(req.params.id)) {
+            return res.status(400).json({ error: "Invalid teacher id" });
+        }
+        const teacher = await db.collection("teachers").findOne({ _id: new ObjectId(req.params.id) });
+        if (!teacher) {
+            return res.status(404).json({ error: "Teacher not found" });
+        }
+        const lessons = await db.collection("lessons")
+            .find({ _id: { $in: teacher.lessonIds } })
+            .toArray();
+        res.json(lessons);
+    } catch (err) {
+        res.status(500).json({ error: "Could not load the teacher's lessons" });
     }
 });
 
