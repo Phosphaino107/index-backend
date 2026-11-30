@@ -58,26 +58,33 @@ app.get("/lessons", async (req, res) => {
     }
 });
 
-// GET search: /search?q=text
-// Matches the text anywhere in topic, location, price or space (any attribute)
+// =====================================================================
+// CHALLENGE TASK 1: SEARCH (BACK-END)
+// What it does: the page sends text, like /search?q=hendon.
+// This route sends back every lesson where the topic, location, price
+// OR space contains that text. The user does not pick which one.
+// =====================================================================
 app.get("/search", async (req, res) => {
     try {
+        // The text after ?q=
         const q = (req.query.q || "").trim();
 
-        // No search text: return every lesson
+        // CHALLENGE 1: no text typed, so return every lesson
         if (q === "") {
             const all = await db.collection("lessons").find({}).toArray();
             return res.json(all);
         }
 
-        // Escape special characters so the text is searched literally
+        // CHALLENGE 1: make special characters harmless so the text is searched exactly as typed
         const safe = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-        // Turns a field (even a number) into text and checks it for the search text, ignoring case
+        // CHALLENGE 1: turns a field into text (even numbers like price) and checks
+        // if it contains the search text. "i" means capitals don't matter.
         const contains = (field) => ({
             $regexMatch: { input: { $toString: field }, regex: safe, options: "i" }
         });
 
+        // CHALLENGE 1: $or means a lesson is returned if ANY of the four fields match
         const lessons = await db.collection("lessons").find({
             $expr: {
                 $or: [
@@ -95,27 +102,34 @@ app.get("/search", async (req, res) => {
     }
 });
 
-// GET enrolment: how many spaces have already been bought for one lesson
-// Adds up "spaces" from every order item that has this lesson's id
+// =====================================================================
+// CHALLENGE TASK 3: ENROLMENT
+// What it does: /enrolment/:lessonid tells you how many spaces have
+// already been bought for that one lesson, by adding up all the orders.
+// =====================================================================
 app.get("/enrolment/:lessonid", async (req, res) => {
     try {
+        // CHALLENGE 3: stop if the id is not a real MongoDB id
         if (!ObjectId.isValid(req.params.lessonid)) {
             return res.status(400).json({ error: "Invalid lesson id" });
         }
         const lessonObjectId = new ObjectId(req.params.lessonid);
         const lessonId = lessonObjectId.toString();   // orders store the id as text
 
+        // CHALLENGE 3: stop if the lesson does not exist
         const lesson = await db.collection("lessons").findOne({ _id: lessonObjectId });
         if (!lesson) {
             return res.status(404).json({ error: "Lesson not found" });
         }
 
+        // CHALLENGE 3: add up the spaces bought for this lesson, in three steps
         const totals = await db.collection("orders").aggregate([
-            { $unwind: "$items" },                          // one document per order item
-            { $match: { "items.lessonId": lessonId } },     // keep items for this lesson
-            { $group: { _id: null, enrolment: { $sum: "$items.spaces" } } }
+            { $unwind: "$items" },                          // step 1: split each order into its items
+            { $match: { "items.lessonId": lessonId } },     // step 2: keep only items for this lesson
+            { $group: { _id: null, enrolment: { $sum: "$items.spaces" } } }   // step 3: add up the spaces
         ]).toArray();
 
+        // CHALLENGE 3: if nobody has bought it, there is no result, so the answer is 0
         const enrolment = totals.length > 0 ? totals[0].enrolment : 0;
         res.json({ lessonId: lessonId, topic: lesson.topic, enrolment: enrolment });
     } catch (err) {
@@ -123,7 +137,10 @@ app.get("/enrolment/:lessonid", async (req, res) => {
     }
 });
 
-// GET all teachers
+// =====================================================================
+// CHALLENGE TASK 2: TEACHERS (BACK-END), route 1 of 2
+// What it does: returns all the teachers. The dropdown on the page uses this.
+// =====================================================================
 app.get("/teachers", async (req, res) => {
     try {
         const teachers = await db.collection("teachers")
@@ -136,16 +153,23 @@ app.get("/teachers", async (req, res) => {
     }
 });
 
-// GET every lesson taught by one teacher
+// =====================================================================
+// CHALLENGE TASK 2: TEACHERS (BACK-END), route 2 of 2
+// What it does: returns the lessons that one teacher teaches.
+// Each teacher has a list of lesson ids (lessonIds).
+// =====================================================================
 app.get("/teachers/:id/lessons", async (req, res) => {
     try {
+        // CHALLENGE 2: stop if the id is not a real MongoDB id
         if (!ObjectId.isValid(req.params.id)) {
             return res.status(400).json({ error: "Invalid teacher id" });
         }
+        // CHALLENGE 2: find the teacher
         const teacher = await db.collection("teachers").findOne({ _id: new ObjectId(req.params.id) });
         if (!teacher) {
             return res.status(404).json({ error: "Teacher not found" });
         }
+        // CHALLENGE 2: get the lessons whose id is in the teacher's list ($in means "is in this list")
         const lessons = await db.collection("lessons")
             .find({ _id: { $in: teacher.lessonIds } })
             .toArray();
